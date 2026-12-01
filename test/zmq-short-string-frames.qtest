@@ -66,6 +66,11 @@ printf(\"sendTo: %y\\n\", pop_all(client.recvMsg()));
         set_return_value(main());
     }
 
+    #! returns the argument quoted for the shell
+    private static string quote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+
     private check(string mode) {
         string fixture = sprintf("%s/zmq-short-string-frames-%d-%s.q", tmp_location(), getpid(), mode);
         on_exit unlink(fixture);
@@ -75,8 +80,8 @@ printf(\"sendTo: %y\\n\", pop_all(client.recvMsg()));
         f.close();
         # the module of the build directory first, as for this test, then the module path of this test's process
         string module_path = get_script_dir() + "/../build" + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
-        string cmd = sprintf("QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1", module_path, QORE_ARGV[0], mode,
-            fixture);
+        string cmd = sprintf("QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1", quote(module_path), quote(QORE_ARGV[0]),
+            mode, quote(fixture));
         int rc;
         string out = backquote(cmd, \rc);
         assertEq(0, rc, mode + ": exit status: " + out);
