@@ -233,6 +233,10 @@ static SimpleRefHolder<BinaryNode> serializeFrames(const QoreListNode* args, siz
 
     std::vector<std::pair<const char*, size_t>> frames;
     frames.reserve(size);
+    // the bytes of a short string value are converted into storage of the caller, one string for each frame, as
+    // every frame is kept until the message is built: the 3-argument q_get_data() keeps them in one thread-local
+    // buffer, which the next frame would overwrite (qore#8219)
+    std::vector<std::string> frame_storage(size);
 
     for (size_t i = 0; i < size; ++i) {
         if (i && !(i % 100) && qore_check_cancel(xsink, "ZSocket frame serialization"))
@@ -240,7 +244,7 @@ static SimpleRefHolder<BinaryNode> serializeFrames(const QoreListNode* args, siz
         QoreValue arg = args->retrieveEntry(i);
         const char* ptr;
         size_t len;
-        if (q_get_data(arg, ptr, len)) {
+        if (q_get_data(arg, ptr, len, frame_storage[i])) {
             xsink->raiseException("ZSOCKET-SEND-DATA-ERROR",
                 "expecting 'string' or 'binary' argument type in position %d/%d; got '%s' instead",
                 (int)i + 1, (int)size, arg.getTypeName());

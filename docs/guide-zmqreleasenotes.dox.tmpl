@@ -34,6 +34,9 @@
       was not deleted as documented, and using it crashed the process; it raises \c OBJECT-ALREADY-DELETED now
     - fixed deleting a @ref Qore::ZMQ::ZContext "ZContext" while its sockets still exist: the thread blocked
       forever; the sockets keep their context, and it is terminated when its last socket is closed
+    - fixed messages of several frames sent with @ref Qore::ZMQ::ZSocketClient "ZSocketClient" or
+      @ref Qore::ZMQ::ZSocketServer "ZSocketServer": a short string frame stored in the value itself (as some
+      execution modes store short strings) was sent with the bytes of the last such frame of the message
 
 
     <b>New Features and Enhancements:</b>

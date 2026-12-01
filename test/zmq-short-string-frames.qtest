@@ -1,0 +1,90 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path ${SCRIPT_DIR}/../build
+%requires QUnit
+%requires Util
+%requires zmq
+
+%exec-class ZmqShortStringFramesTest
+
+#! a message of several short string frames keeps each frame's bytes (qore#8219)
+/** ZSocketClient::send() and ZSocketServer::sendTo() serialize the frames of a message into one frame; a short string
+    stored in the value itself (as type names are in some execution modes) was converted into one thread-local buffer
+    for every frame, so all such frames got the bytes of the last one.  zmq-short-string-frames.q sends such frames in
+    each execution mode, in a child process, and must receive them unchanged; the program is written to a temporary
+    file by the test, which needs no other file (the installed tests copy only the test scripts).
+*/
+class ZmqShortStringFramesTest inherits QUnit::Test {
+    public {
+        const Modes = ("ast", "ir", "jit", "tiered");
+        #! the program that runs in each execution mode
+        const Fixture = "%modern
+%requires zmq
+
+ZContext zctx();
+ZSocketServer server(zctx, \"tcp://127.0.0.1:*\");
+ZSocketClient client(zctx, server.endpoint());
+
+# type names are short strings, which some execution modes store in the value itself, without a string object
+list<string> frames = (type(1), type(1.5), type(True), type(NOTHING));
+
+list<string> sub pop_all(ZMsg msg) {
+    list<string> l = ();
+    while (msg.size()) {
+        l += msg.popStr();
+    }
+    return l;
+}
+
+client.send(frames[0], frames[1], frames[2], frames[3]);
+ZMsg msg = server.recvMsg();
+int rid = msg.routingId();
+printf(\"send: %y\\n\", pop_all(msg));
+
+server.sendTo(rid, frames[0], frames[1], frames[2], frames[3]);
+printf(\"sendTo: %y\\n\", pop_all(client.recvMsg()));
+";
+
+        const Expected = "send: [\"integer\", \"float\", \"bool\", \"nothing\"]\n"
+            "sendTo: [\"integer\", \"float\", \"bool\", \"nothing\"]\n";
+    }
+
+    constructor() : QUnit::Test("ZmqShortStringFramesTest", "1.0") {
+        if (!HAVE_ZMQ_DRAFT_APIS) {
+            printf("Skipping CLIENT/SERVER tests - draft APIs not available\n");
+            set_return_value(0);
+            return;
+        }
+        foreach string mode in (Modes) {
+            string execution_mode = mode;
+            addTestCase("short string frames: " + mode, sub () { check(execution_mode); });
+        }
+        set_return_value(main());
+    }
+
+    #! returns the argument quoted for the shell
+    private static string quote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+
+    private check(string mode) {
+        string fixture = sprintf("%s/zmq-short-string-frames-%d-%s.q", tmp_location(), getpid(), mode);
+        on_exit unlink(fixture);
+        File f();
+        f.open2(fixture, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(Fixture);
+        f.close();
+        # the module of the build directory first, as for this test, then the module path of this test's process
+        string module_path = get_script_dir() + "/../build" + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        string cmd = sprintf("QORE_MODULE_DIR=%s %s --exec-mode=%s %s 2>&1", quote(module_path), quote(QORE_ARGV[0]),
+            mode, quote(fixture));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, mode + ": exit status: " + out);
+        assertEq(Expected, out, mode);
+    }
+}
