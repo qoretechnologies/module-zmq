@@ -49,6 +49,10 @@ static SimpleRefHolder<BinaryNode> serverSerializeFramesFromOffset(const QoreLis
 
     std::vector<std::pair<const char*, size_t>> frames;
     frames.reserve(frame_count);
+    // the bytes of a short string value are converted into storage of the caller, one string for each frame, as
+    // every frame is kept until the message is built: the 3-argument q_get_data() keeps them in one thread-local
+    // buffer, which the next frame would overwrite (qore#8219)
+    std::vector<std::string> frame_storage(frame_count);
 
     for (size_t i = offset; i < end; ++i) {
         size_t frame_index = i - offset;
@@ -57,7 +61,7 @@ static SimpleRefHolder<BinaryNode> serverSerializeFramesFromOffset(const QoreLis
         QoreValue arg = args->retrieveEntry(i);
         const char* ptr;
         size_t len;
-        if (q_get_data(arg, ptr, len)) {
+        if (q_get_data(arg, ptr, len, frame_storage[frame_index])) {
             xsink->raiseException("ZSOCKET-SENDTO-DATA-ERROR",
                 "expecting 'string' or 'binary' argument type in position %d/%d; got '%s' instead",
                 (int)(i - offset + 1), (int)frame_count, arg.getTypeName());

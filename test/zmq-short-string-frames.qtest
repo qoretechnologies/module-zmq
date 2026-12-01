@@ -1,0 +1,47 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path ${SCRIPT_DIR}/../build
+%requires QUnit
+%requires zmq
+
+%exec-class ZmqShortStringFramesTest
+
+#! a message of several short string frames keeps each frame's bytes (qore#8219)
+/** ZSocketClient::send() and ZSocketServer::sendTo() serialize the frames of a message into one frame; a short string
+    stored in the value itself (as type names are in some execution modes) was converted into one thread-local buffer
+    for every frame, so all such frames got the bytes of the last one.  zmq-short-string-frames.q sends such frames in
+    each execution mode, in a child process, and must receive them unchanged.
+*/
+class ZmqShortStringFramesTest inherits QUnit::Test {
+    public {
+        const Modes = ("ast", "ir", "jit", "tiered");
+        const Expected = "send: [\"integer\", \"float\", \"bool\", \"nothing\"]\n"
+            "sendTo: [\"integer\", \"float\", \"bool\", \"nothing\"]\n";
+    }
+
+    constructor() : QUnit::Test("ZmqShortStringFramesTest", "1.0") {
+        if (!HAVE_ZMQ_DRAFT_APIS) {
+            printf("Skipping CLIENT/SERVER tests - draft APIs not available\n");
+            set_return_value(0);
+            return;
+        }
+        foreach string mode in (Modes) {
+            string execution_mode = mode;
+            addTestCase("short string frames: " + mode, sub () { check(execution_mode); });
+        }
+        set_return_value(main());
+    }
+
+    private check(string mode) {
+        string cmd = sprintf("%s --exec-mode=%s %s/zmq-short-string-frames.q 2>&1", QORE_ARGV[0], mode,
+            get_script_dir());
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, mode + ": exit status: " + out);
+        assertEq(Expected, out, mode);
+    }
+}
