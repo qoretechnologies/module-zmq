@@ -2,7 +2,7 @@
 /*
     Qore zmq module
 
-    Copyright (C) 2017 - 2020 Qore Technologies, s.r.o.
+    Copyright (C) 2017 - 2026 Qore Technologies, s.r.o.
 
     This library is free software; you can redistribute it and/or
     modify it under the terms of the GNU Lesser General Public
@@ -34,6 +34,30 @@
 #include <stdarg.h>
 
 DLLLOCAL void zmq_error(ExceptionSink* xsink, const char* err, const char* desc_fmt, ...);
+
+//! A blocking libzmq call made as a quiescent point of the retirement of types (qore#8758)
+/** Every libzmq call that can block for as long as no message arrives (zmq_poll(), a blocking send, a proxy, the
+    termination of a context) is made in the scope of this object, so that a thread blocked in it does not hold back
+    the free of the declarations of deleted Programs: a server thread that waits for messages for the life of its
+    process otherwise keeps every declaration retired after it started.  In the scope, no Qore value is released, no
+    type is checked and no exception is raised; errno is kept as the call set it.  With a Qore library without
+    QoreQuiescentWaitHelper, it does nothing.
+*/
+class ZmqQuiescentWait {
+public:
+    // user-provided, so that the class is not trivial: with a Qore library without the helper it is empty, and the
+    // compiler would otherwise report each wait's object as an unused variable
+    DLLLOCAL ZmqQuiescentWait() {}
+    DLLLOCAL ~ZmqQuiescentWait() {}
+
+    ZmqQuiescentWait(const ZmqQuiescentWait&) = delete;
+    ZmqQuiescentWait& operator=(const ZmqQuiescentWait&) = delete;
+
+#ifdef _QORE_HAS_QUIESCENT_WAIT_HELPER
+private:
+    QoreQuiescentWaitHelper qwh;
+#endif
+};
 
 //! returned by qore_zmq_poll() when an exception has been raised (THREAD-CANCELLED or PROGRAM-INTERRUPTED)
 #define QORE_ZMQ_POLL_CANCELLED -2

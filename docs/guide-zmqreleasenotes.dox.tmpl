@@ -5,6 +5,12 @@
     @tableofcontents
 
     @section zmq_1_2_0 zmq Module Version 1.2.0
+    - a thread blocked in the module's waits (receiving, polling, a blocking send, a proxy, or the end of a context
+      that waits for pending messages) no longer keeps the classes, hashdecls and enums of deleted %Qore
+      \c Program objects from being freed; before, a server thread that waited for messages for the life of the process
+      kept every declaration retired after it started, so a process that loaded and deleted Programs grew without
+      bound (needs a %Qore library with \c QoreQuiescentWaitHelper, see
+      @ref Qore::ZMQ::HAVE_QUIESCENT_WAITS "HAVE_QUIESCENT_WAITS"; qore#8758)
     - destroying a @ref Qore::ZMQ::ZContext "ZContext" never waits for the pending messages of its closed sockets:
       they are delivered in the background within each socket's linger period, and at the end of the process the
       module waits for them until the linger periods expire (an infinite linger period for at most 2 minutes);

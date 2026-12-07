@@ -4,7 +4,7 @@
 
   Qore Programming Language
 
-  Copyright (C) 2017 - 2018 Qore Technologies, s.r.o.
+  Copyright (C) 2017 - 2026 Qore Technologies, s.r.o.
 
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the "Software"),
@@ -46,6 +46,12 @@
 #define _Q_HAVE_ZMQ_PROXY_STEERABLE 0
 #endif
 
+#ifdef _QORE_HAS_QUIESCENT_WAIT_HELPER
+#define _Q_HAVE_QUIESCENT_WAITS 1
+#else
+#define _Q_HAVE_QUIESCENT_WAITS 0
+#endif
+
 /** @defgroup zmq_option_constants zmq Module Option Constants
 */
 ///@{
@@ -58,4 +64,7 @@ const HAVE_ZMQ_DRAFT_APIS = bool(_Q_HAVE_ZMQ_DRAFT_APIS);
 
 //! indicates if the @ref Qore::ZMQ::ZSocket::proxySteerable() "ZSocket::proxySteerable()" function is available or not
 const HAVE_ZMQ_PROXY_STEERABLE = bool(_Q_HAVE_ZMQ_PROXY_STEERABLE);
+
+//! indicates if the module's blocking waits let Qore free the declarations of deleted Programs while a thread blocks in them; @since zmq 1.2.0
+const HAVE_QUIESCENT_WAITS = bool(_Q_HAVE_QUIESCENT_WAITS);
 ///@}
