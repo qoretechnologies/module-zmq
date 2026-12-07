@@ -1,0 +1,132 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path ${SCRIPT_DIR}/../build
+%requires QUnit
+%requires zmq
+
+%exec-class ZmqQuiescentTest
+
+# A thread blocked in a wait of the module (a receive, a poll, a proxy) must not keep the classes, hashdecls and enums
+# of deleted Programs from being freed (qore#8758): a server thread that waits for messages for the life of the
+# process kept every declaration retired after it started.  Needs a debug build of Qore, whose hooks report and free
+# the retired declarations, and a module built with QoreQuiescentWaitHelper.
+class ZmqQuiescentTest inherits QUnit::Test {
+    private {
+        const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION;
+
+        const Src = "class Foo {} hashdecl HD { int a = 1; } enum E { A = 1 }
+list<auto> sub mk() { list<Foo> a = (); list<hash<HD>> b = (); list<E> c = (); return (a, b, c); }";
+
+        #! the timeout of a wait for a thread to enter a wait; reached only if the test fails
+        const WaitTimeout = 120000;
+    }
+
+    constructor() : Test("ZmqQuiescentTest", "1.0", \ARGV) {
+        addTestCase("a thread blocked in a receive does not hold back the free", \recvTest());
+        addTestCase("a thread blocked in ZSocket::poll() does not hold back the free", \pollTest());
+        addTestCase("a thread running a proxy does not hold back the free", \proxyTest());
+        set_return_value(main());
+    }
+
+    recvTest() {
+        checkSupport();
+        ZContext ctx();
+        int tid = background sub () {
+            try {
+                ZSocketPull pull(ctx, "inproc://quiescent-recv");
+                # blocks until the context is shut down
+                pull.recvMsg();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        on_exit {
+            ctx.shutdown();
+            thread_join(tid);
+        }
+        checkFreed(tid);
+    }
+
+    pollTest() {
+        checkSupport();
+        ZContext ctx();
+        int tid = background sub () {
+            try {
+                ZSocketPull pull(ctx, "inproc://quiescent-poll");
+                # blocks until the context is shut down
+                ZSocket::poll(({"socket": pull, "events": ZMQ_POLLIN},), -1);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        on_exit {
+            ctx.shutdown();
+            thread_join(tid);
+        }
+        checkFreed(tid);
+    }
+
+    proxyTest() {
+        checkSupport();
+        ZContext ctx();
+        int tid = background sub () {
+            try {
+                ZSocketPull frontend(ctx, "inproc://quiescent-proxy-in");
+                ZSocketPush backend(ctx, "inproc://quiescent-proxy-out");
+                # runs until the context is shut down
+                ZSocket::proxy(frontend, backend);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        on_exit {
+            ctx.shutdown();
+            thread_join(tid);
+        }
+        checkFreed(tid);
+    }
+
+    #! checks that the thread \a tid, blocked in the module's wait, does not hold back the free
+    private checkFreed(int tid) {
+        # the module's wait is the thread's first quiescent wait
+        assertTrue(call_function("dbg_type_wait_entered", tid, 1, WaitTimeout), "the thread is in the module's wait");
+        int freed_before = info()."freed declarations";
+        list<auto> kept = retire();
+        hash<auto> blockers = map {$1.tid.toString(): $1.epoch}, call_function("dbg_type_retirement_blockers");
+        assertFalse(exists blockers{tid}, "the thread in the module's wait is no blocker: " + sprintf("%y", blockers));
+        assertGe(3, free(), "the thread in the module's wait does not hold back the free");
+        assertGe(freed_before + 3, info()."freed declarations");
+        remove kept;
+    }
+
+    #! retires the declarations of a deleted Program that derived types held by values name; the values are returned
+    #! and made immortal, so that the declarations are retired, not freed
+    static list<auto> retire() {
+        Program p(Opts);
+        p.parse(Src, "retired");
+        list<auto> rv = p.callFunction("mk");
+        map call_function("dbg_make_type_immortal", $1), rv;
+        delete p;
+        return rv;
+    }
+
+    #! frees what can be freed with this thread quiescent
+    static int free() {
+        call_function("dbg_wait_bg_compile_idle");
+        return call_function("dbg_type_retirement_free");
+    }
+
+    static hash<auto> info() {
+        return call_function("dbg_type_retirement_info");
+    }
+
+    checkSupport() {
+        if (!HAVE_QUIESCENT_WAITS) {
+            testSkip("the module was built with a Qore library without QoreQuiescentWaitHelper");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_type_retirement_info")) {
+            testSkip("the retirement hooks require a debug build of Qore");
+        }
+    }
+}

@@ -164,6 +164,8 @@ bool zmq_test_terminator_thread_failure() {
 }
 
 void qore_zmq_ctx_term(void* ctx) {
+    // blocks until the pending messages are delivered or the linger periods expire
+    ZmqQuiescentWait qw;
     while (zmq_ctx_term(ctx) && errno == EINTR) {
     }
 }
@@ -297,7 +299,12 @@ int qore_zmq_poll(zmq_pollitem_t* items, int nitems, int timeout_ms, const char*
         pitems.push_back(w);
     }
     while (true) {
-        int rc = zmq_poll(pitems.data(), static_cast<int>(pitems.size()), qore_zmq_remaining_ms(deadline));
+        int rc;
+        {
+            // the wait itself; the retry, the cancellation check and the deadline are outside it
+            ZmqQuiescentWait qw;
+            rc = zmq_poll(pitems.data(), static_cast<int>(pitems.size()), qore_zmq_remaining_ms(deadline));
+        }
         if (rc < 0) {
             if (errno == EINTR) {
                 continue;

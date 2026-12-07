@@ -194,7 +194,14 @@ static void send_empty_msg(QoreZSock* zsock, ExceptionSink* xsink) {
     int rc;
     if (zsock->getType() == ZMQ_SERVER) {
         // a SERVER socket has no writability signal for a peer: the send blocks until the send timeout
-        while ((rc = zmq_send(**zsock, nullptr, 0, 0)) < 0 && errno == EINTR) {
+        while (true) {
+            {
+                ZmqQuiescentWait qw;
+                rc = zmq_send(**zsock, nullptr, 0, 0);
+            }
+            if (rc >= 0 || errno != EINTR) {
+                break;
+            }
         }
         rc = rc < 0 ? 1 : 0;
     } else {
@@ -2448,7 +2455,14 @@ nothing ZSocket::send(Qore::ZMQ::ZMsg[QoreZMsg] msg) [flags=NAMED_ARGS] {
             int rc;
             if (sock_type == ZMQ_SERVER) {
                 // a SERVER socket has no writability signal for a peer: the send blocks until the send timeout
-                while ((rc = zmq_msg_send(&zmsg, **zsock, 0)) < 0 && errno == EINTR) {
+                while (true) {
+                    {
+                        ZmqQuiescentWait qw;
+                        rc = zmq_msg_send(&zmsg, **zsock, 0);
+                    }
+                    if (rc >= 0 || errno != EINTR) {
+                        break;
+                    }
                 }
                 rc = rc < 0 ? 1 : 0;
             } else {
@@ -3082,7 +3096,12 @@ nothing ZSocket::send(data[doc] val, ...) {
             zmq_msg_set_routing_id(&zmsg, routing_id);
 
             while (true) {
-                int rc = zmq_msg_send(&zmsg, **zsock, 0);
+                int rc;
+                {
+                    // blocks until the send timeout
+                    ZmqQuiescentWait qw;
+                    rc = zmq_msg_send(&zmsg, **zsock, 0);
+                }
                 if (rc < 0) {
                     if (errno == EINTR)
                         continue;
@@ -3130,7 +3149,12 @@ nothing ZSocket::send(data[doc] val, ...) {
                 (int)i + 1, (int)size, arg.getTypeName());
             // send a zero-length frame to close the message
             while (true) {
-                int rc = zmq_send(**zsock, nullptr, 0, 0);
+                int rc;
+                {
+                    // blocks until the send timeout
+                    ZmqQuiescentWait qw;
+                    rc = zmq_send(**zsock, nullptr, 0, 0);
+                }
                 if (rc < 0) {
                     if (errno == EINTR)
                         continue;
@@ -3347,7 +3371,11 @@ static nothing ZSocket::proxy(ZSocket[QoreZSock] frontend, ZSocket[QoreZSock] ba
     if (capture) {
         capture->markSent();
     }
-    zmq_proxy(***frontend, ***backend, capture ? ***capture : nullptr);
+    {
+        // blocks for the life of the sockets
+        ZmqQuiescentWait qw;
+        zmq_proxy(***frontend, ***backend, capture ? ***capture : nullptr);
+    }
     // zmq_proxy() always returns -1 and errno set to EINTR or ETERM with an orderly shutdown
     if (errno != EINTR && errno != ETERM)
         zmq_error(xsink, "ZSOCKET-PROXY-ERROR", "error in ZSocket::proxy()");
@@ -3405,7 +3433,11 @@ static nothing ZSocket::proxySteerable(ZSocket[QoreZSock] frontend, ZSocket[Qore
         capture->markSent();
     }
     control->markSent();
-    zmq_proxy_steerable(***frontend, ***backend, capture ? ***capture : nullptr, ***control);
+    {
+        // blocks until the proxy is terminated
+        ZmqQuiescentWait qw;
+        zmq_proxy_steerable(***frontend, ***backend, capture ? ***capture : nullptr, ***control);
+    }
     // zmq_proxy_steerable() always returns -1 and errno set to EINTR or ETERM with an orderly shutdown
     if (errno != EINTR && errno != ETERM)
         zmq_error(xsink, "ZSOCKET-PROXY-ERROR", "error in ZSocket::proxySteerable()");

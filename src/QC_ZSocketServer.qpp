@@ -273,7 +273,12 @@ nothing ZSocketServer::sendTo(int routing_id, ...) {
             return QoreValue();
         }
         zmq_msg_set_routing_id(&zmsg, (uint32_t)routing_id);
-        int rc = zmq_msg_send(&zmsg, **zsock, 0);
+        int rc;
+        {
+            // blocks until the send timeout
+            ZmqQuiescentWait qw;
+            rc = zmq_msg_send(&zmsg, **zsock, 0);
+        }
         if (rc < 0) {
             zmq_msg_close(&zmsg);
             zmq_error(xsink, "ZSOCKET-SENDTO-ERROR", "error sending empty message");
@@ -296,7 +301,12 @@ nothing ZSocketServer::sendTo(int routing_id, ...) {
             return QoreValue();
         }
         zmq_msg_set_routing_id(&zmsg, (uint32_t)routing_id);
-        int rc = zmq_msg_send(&zmsg, **zsock, 0);
+        int rc;
+        {
+            // blocks until the send timeout
+            ZmqQuiescentWait qw;
+            rc = zmq_msg_send(&zmsg, **zsock, 0);
+        }
         if (rc < 0) {
             zmq_msg_close(&zmsg);
             zmq_error(xsink, "ZSOCKET-SENDTO-ERROR", "error sending empty message");
@@ -320,7 +330,12 @@ nothing ZSocketServer::sendTo(int routing_id, ...) {
 
     // Send with retry on EINTR
     while (true) {
-        int rc = zmq_msg_send(&zmsg, **zsock, 0);
+        int rc;
+        {
+            // blocks until the send timeout
+            ZmqQuiescentWait qw;
+            rc = zmq_msg_send(&zmsg, **zsock, 0);
+        }
         if (rc < 0) {
             if (errno == EINTR)
                 continue;
