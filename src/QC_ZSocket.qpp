@@ -69,15 +69,26 @@ private:
     ExceptionSink* xsink;
 };
 
-// waits until the socket can queue a message or the deadline passes
+// waits until the send can be retried or the deadline passes
 /* the wait ends at once when the thread is cancelled or its Program is interrupted
 
-    @return 0 if the socket can queue a message, 1 if the deadline passed, -1 if an exception was raised
+    @param retry the send has already been tried again after a wait
+
+    @return 0 to retry the send, 1 if the deadline passed, -1 if an exception was raised
 */
-static int zsock_wait_output(QoreZSock* zsock, int64 deadline, const char* err, const char* meth,
+static int zsock_wait_output(QoreZSock* zsock, int64 deadline, bool retry, const char* err, const char* meth,
         ExceptionSink* xsink) {
+    int remaining = qore_zmq_remaining_ms(deadline);
+    // the send is tried once more after the first poll, also with a timeout of zero: libzmq handles in the poll that
+    // the peer has made room
+    if (retry && !remaining) {
+        return 1;
+    }
+    // A mandatory ROUTER reports POLLOUT if any peer has room. If the selected peer is still full after
+    // polling, wait one millisecond for cancellation only, so an unrelated writable peer cannot cause a spin.
+    bool backoff = retry && zsock->getType() == ZMQ_ROUTER;
     zmq_pollitem_t item = { **zsock, 0, ZMQ_POLLOUT, 0 };
-    int rc = qore_zmq_poll(&item, 1, qore_zmq_remaining_ms(deadline), "ZeroMQ send", xsink);
+    int rc = qore_zmq_poll(&item, backoff ? 0 : 1, backoff ? 1 : remaining, "ZeroMQ send", xsink);
     if (rc == QORE_ZMQ_POLL_CANCELLED) {
         return -1;
     }
@@ -85,7 +96,7 @@ static int zsock_wait_output(QoreZSock* zsock, int64 deadline, const char* err, 
         zmq_error(xsink, err, "error in zmq_poll() in %s()", meth);
         return -1;
     }
-    return rc ? 0 : 1;
+    return rc || backoff ? 0 : 1;
 }
 
 // returns the send timeout of the socket in milliseconds
@@ -125,6 +136,7 @@ template <typename F>
 static int zsock_send_wait(QoreZSock* zsock, F send_nowait, int64 deadline, const char* err, const char* meth,
         ExceptionSink* xsink) {
     assert(zsock->getType() != ZMQ_SERVER);
+    bool retry = false;
     while (true) {
         if (send_nowait() >= 0) {
             return 0;
@@ -135,13 +147,14 @@ static int zsock_send_wait(QoreZSock* zsock, F send_nowait, int64 deadline, cons
         if (errno != EAGAIN) {
             return 1;
         }
-        int rc = zsock_wait_output(zsock, deadline, err, meth, xsink);
+        int rc = zsock_wait_output(zsock, deadline, retry, err, meth, xsink);
         if (rc) {
             if (rc > 0) {
                 errno = EAGAIN;
             }
             return rc;
         }
+        retry = true;
     }
 }
 

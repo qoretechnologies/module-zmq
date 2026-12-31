@@ -32,6 +32,8 @@ class ZmqCancelTest inherits QUnit::Test {
         addTestCase("a cancelled thread ends a send", \cancelSend());
         addTestCase("an interrupted Program ends a send", \interruptSend());
         addTestCase("a send delivers the messages and applies the timeouts", \sendTest());
+        addTestCase("a ROUTER send times out when only another peer is writable", \routerSendTimeout());
+        addTestCase("a send without a wait uses the room that the peer has made", \sendAfterDrain());
         addTestCase("a sandboxed Program binds a wildcard port", \sandboxedWildcardBind());
         set_return_value(main());
     }
@@ -434,6 +436,89 @@ class ZmqCancelTest inherits QUnit::Test {
         assertThrows("ZSOCKET-TIMEOUT-ERROR", \lonely_client.send(), "a");
     }
 
+
+    routerSendTimeout() {
+        ZContext ctx();
+        ZSocketRouter router(ctx);
+        router.setMandatory(True);
+        router.setSendHighWaterMark(1);
+        string endpoint = "inproc://router-send-timeout";
+        router.bind(endpoint);
+        ZSocketDealer slow(ctx);
+        slow.setIdentity("slow");
+        slow.setRecvHighWaterMark(1);
+        slow.connect(endpoint);
+        ZSocketDealer fast(ctx, "fast", ">" + endpoint);
+
+        # A regression would otherwise leave the test in the send loop indefinitely.
+        Queue finished();
+        int tid = background sub () {
+            try {
+                finished.get(5s);
+            } catch (hash<ExceptionInfo> ex) {
+                ctx.shutdown();
+            }
+        }();
+        on_exit {
+            finished.push(True);
+            thread_join(tid);
+        }
+
+        # An inproc pipe holds the sum of the send and receive high water marks.
+        # The other dealer keeps the router writable even when this pipe is full.
+        router.send("slow", "a");
+        router.send("slow", "b");
+        router.setSendTimeout(0);
+        int start = clock_get_monotonic_us();
+        assertThrows("ZSOCKET-TIMEOUT-ERROR", \router.send(), ("slow", "c"));
+        assertLt(100000, clock_get_monotonic_us() - start, "a zero timeout does not wait");
+
+        router.setSendTimeout(100ms);
+        start = clock_get_monotonic_us();
+        assertThrows("ZSOCKET-TIMEOUT-ERROR", \router.send(), ("slow", "d"));
+        int us = clock_get_monotonic_us() - start;
+        assertGe(100000, us, "the send waits for the timeout");
+        assertLt(100000 + MaxCancelUs, us, "the send ends with the timeout");
+
+        router.send("fast", "e");
+        assertEq("e", fast.recvMsg().popStr());
+        assertEq("a", slow.recvMsg().popStr());
+        assertEq("b", slow.recvMsg().popStr());
+    }
+
+    # with a send timeout of zero, a send succeeds as soon as the peer has taken messages from a full queue
+    sendAfterDrain() {
+        ZContext ctx();
+        string endpoint = "inproc://send-after-drain";
+        ZSocketPull reader(ctx);
+        reader.setRecvHighWaterMark(1);
+        reader.bind(endpoint);
+        ZSocketPush writer(ctx);
+        writer.setSendHighWaterMark(1);
+        writer.connect(endpoint);
+        writer.setSendTimeout(0);
+
+        # an inproc pipe holds the sum of the send and receive high water marks
+        writer.send("a");
+        writer.send("b");
+        assertThrows("ZSOCKET-TIMEOUT-ERROR", \writer.send(), "c", "the queue is full");
+        int refused = 0;
+        for (int i = 0; i < 200; ++i) {
+            reader.recvMsg();
+            reader.recvMsg();
+            foreach string str in ("a", "b") {
+                try {
+                    writer.send(str);
+                } catch (hash<ExceptionInfo> ex) {
+                    ++refused;
+                    # keep the queue full for the next round
+                    writer.waitWrite(5s);
+                    writer.send(str);
+                }
+            }
+        }
+        assertEq(0, refused, "sends refused although the queue has room");
+    }
 
     #! receives a message and returns its frames as strings
     private list<string> recvStrings(ZSocket sock) {

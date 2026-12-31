@@ -47,6 +47,8 @@
       not be interrupted before.  A send on a @ref Qore::ZMQ::ZSocketServer "ZSocketServer" whose peer cannot accept
       the message still blocks until the send timeout, as libzmq has no writability signal for a single peer of a
       SERVER socket
+    - a send on a @ref Qore::ZMQ::ZSocketRouter "ZSocketRouter" with \c ZMQ_ROUTER_MANDATORY now times out
+      when the destination queue stays full, even if another peer can receive messages
     - fixed using a frame or message after a call that consumed it (@ref Qore::ZMQ::ZSocket::send() "send()",
       @ref Qore::ZMQ::ZMsg::add() "ZMsg::add()", or @ref Qore::ZMQ::ZMsg::push() "ZMsg::push()"): the object
       was not deleted as documented, and using it crashed the process; it raises \c OBJECT-ALREADY-DELETED now
